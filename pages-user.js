@@ -3,99 +3,173 @@
 /* ================= 登录 ================= */
 PAGE_RENDERERS.login = function () {
   let tab = 'user';
+  let prefillPhone = '';
+  let cdTimer = null;
   const root = () => document.getElementById('app');
+  const stopCd = () => { if (cdTimer) { clearInterval(cdTimer); cdTimer = null; } };
+
+  const setHint = (id, html) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!html) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = 'flex';
+    el.innerHTML = icon('circle-alert') + '<span>' + html + '</span>';
+  };
+
+  const onlyDigits = (id, max) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = el.value.replace(/\D/g, '').slice(0, max);
+      if (v !== el.value) el.value = v;
+    });
+  };
+
+  const startCd = (btn, seconds) => {
+    stopCd();
+    let n = Math.max(1, Math.round(seconds || 60));
+    btn.disabled = true;
+    btn.textContent = n + ' 秒后重发';
+    cdTimer = setInterval(() => {
+      if (!document.body.contains(btn)) { stopCd(); return; }
+      n -= 1;
+      if (n <= 0) { clearInterval(cdTimer); cdTimer = null; btn.disabled = false; btn.textContent = '重新获取'; }
+      else btn.textContent = n + ' 秒后重发';
+    }, 1000);
+  };
+
+  const sendCode = async (phoneId, btn, hintId) => {
+    const phone = (document.getElementById(phoneId).value || '').trim();
+    if (!/^1[3-9]\d{9}$/.test(phone)) return toast('请输入正确的手机号码', 'error');
+    btn.disabled = true;
+    btn.textContent = '发送中...';
+    try {
+      const r = await api('POST', '/api/auth/send-code', { phone });
+      toast('验证码已发送');
+      startCd(btn, r.cooldown || 60);
+      if (r.demo && r.code) {
+        setHint(hintId, '演示模式（短信尚未接入）：验证码 <b>' + esc(r.code) + '</b>，' + Math.round((r.expires_in || 300) / 60) + ' 分钟内有效');
+      } else {
+        setHint(hintId, '');
+      }
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = '获取验证码';
+      const m = /请\s*(\d+)\s*秒后/.exec(e.message || '');
+      if (m) startCd(btn, Number(m[1]));
+      toast('发送验证码失败: ' + e.message, 'error');
+    }
+  };
+
+  const finish = (r) => {
+    stopCd();
+    localStorage.setItem('pharm_token', r.token);
+    ME = r.user;
+    toast(ME.role === 'admin' ? '管理员登录成功' : '登录成功');
+    navigate(ME.role === 'admin' ? '/admin/users' : '/user/videos', true);
+  };
+
+  const bindEnter = (ids, btnId) => ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById(btnId).click(); });
+  });
 
   function render() {
+    stopCd();
     root().innerHTML = `
       <div class="login-wrap">
-        <div class="login-card">
-          <div class="login-logo">${icon('stethoscope')}</div>
-          <h1 class="login-title">医院药学培训考试系统</h1>
-          <p class="login-sub">温州市人民医院 · 药学/GCP培训</p>
-          <div class="login-tabs">
-            <button type="button" data-tab="user" class="${tab === 'user' ? 'active' : ''}">学员登录</button>
-            <button type="button" data-tab="reg" class="${tab === 'reg' ? 'active' : ''}">注册</button>
-            <button type="button" data-tab="admin" class="${tab === 'admin' ? 'active' : ''}">管理员登录</button>
+        <div class="login-box">
+          <div class="login-head">
+            <div class="login-logo"><img src="./logo.jpg" alt="温州市人民医院"></div>
+            <h1 class="login-hosp">温州市人民医院</h1>
+            <p class="login-sys">药学/GCP培训考试系统</p>
           </div>
-          ${tab === 'user' ? `
-            <div class="field"><label class="label">手机号码</label><input class="input" id="lgPhone" placeholder="请输入手机号" maxlength="11" inputmode="numeric"></div>
-            <div class="field"><label class="label">验证码</label>
-              <div class="code-row"><input class="input" id="lgCode" placeholder="请输入验证码" maxlength="6"><button type="button" class="btn btn-default btn-outline" id="lgSend">获取验证码</button></div>
+          <div class="login-card">
+            <h2 class="login-welcome">欢迎使用</h2>
+            <div class="login-tabs">
+              <button type="button" data-tab="user" class="${tab === 'user' ? 'active' : ''}">用户登录</button>
+              <button type="button" data-tab="reg" class="${tab === 'reg' ? 'active' : ''}">用户注册</button>
+              <button type="button" data-tab="admin" class="${tab === 'admin' ? 'active' : ''}">管理员</button>
             </div>
-            <button type="button" class="btn btn-default btn-primary" style="width:100%" id="lgBtn">登录</button>
-            <p class="small muted mt-3" style="text-align:center">演示环境短信验证码固定为 <b>123456</b></p>
-          ` : tab === 'reg' ? `
-            <div class="field"><label class="label">姓名</label><input class="input" id="rgName" placeholder="请输入姓名"></div>
-            <div class="field"><label class="label">单位</label><input class="input" id="rgOrg" placeholder="请输入单位"></div>
-            <div class="field"><label class="label">手机号码</label><input class="input" id="rgPhone" placeholder="请输入手机号" maxlength="11" inputmode="numeric"></div>
-            <div class="field"><label class="label">职业</label>
-              <select class="select" id="rgProf"><option value="">请选择职业</option><option>医师</option><option>药师</option><option>护士</option><option>行政人员</option><option>其他</option></select>
-            </div>
-            <div class="field"><label class="label">验证码</label>
-              <div class="code-row"><input class="input" id="rgCode" placeholder="请输入验证码" maxlength="6"><button type="button" class="btn btn-default btn-outline" id="rgSend">获取验证码</button></div>
-            </div>
-            <button type="button" class="btn btn-default btn-primary" style="width:100%" id="rgBtn">注册</button>
-          ` : `
-            <div class="field"><label class="label">账号</label><input class="input" id="adUser" placeholder="请输入账号" autocomplete="username"></div>
-            <div class="field"><label class="label">密码</label><input class="input" id="adPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
-            <button type="button" class="btn btn-default btn-primary" style="width:100%" id="adBtn">管理员登录</button>
-            <p class="small muted mt-3" style="text-align:center">演示账号 <b>admin</b> / 密码 <b>admin123</b></p>
-          `}
+            ${tab === 'user' ? `
+              <div class="field"><label class="label" for="lgPhone">手机号码</label><input class="input" id="lgPhone" placeholder="请输入手机号" maxlength="11" inputmode="numeric" autocomplete="tel" value="${esc(prefillPhone)}"></div>
+              <div class="field"><label class="label" for="lgCode">验证码</label>
+                <div class="code-row"><input class="input" id="lgCode" placeholder="请输入验证码" maxlength="6" inputmode="numeric" autocomplete="one-time-code"><button type="button" class="btn btn-default btn-outline" id="lgSend">获取验证码</button></div>
+                <div class="code-hint" id="lgHint" style="display:none"></div>
+              </div>
+              <button type="button" class="btn btn-default btn-primary login-submit" id="lgBtn">${icon('log-in')}登录</button>
+            ` : tab === 'reg' ? `
+              <div class="field"><label class="label" for="rgName">姓名</label><input class="input" id="rgName" placeholder="请输入姓名" autocomplete="name"></div>
+              <div class="field"><label class="label" for="rgOrg">单位</label><input class="input" id="rgOrg" placeholder="请输入单位"></div>
+              <div class="field"><label class="label" for="rgPhone">手机号码</label><input class="input" id="rgPhone" placeholder="请输入手机号" maxlength="11" inputmode="numeric" autocomplete="tel"></div>
+              <div class="field"><label class="label" for="rgProf">职业</label>
+                <select class="select" id="rgProf"><option value="">请选择职业</option><option>医师</option><option>药师</option><option>护士</option><option>行政人员</option><option>其他</option></select>
+              </div>
+              <div class="field"><label class="label" for="rgCode">验证码</label>
+                <div class="code-row"><input class="input" id="rgCode" placeholder="请输入验证码" maxlength="6" inputmode="numeric" autocomplete="one-time-code"><button type="button" class="btn btn-default btn-outline" id="rgSend">获取验证码</button></div>
+                <div class="code-hint" id="rgHint" style="display:none"></div>
+              </div>
+              <button type="button" class="btn btn-default btn-primary login-submit" id="rgBtn">${icon('user-plus')}注册</button>
+            ` : `
+              <div class="field"><label class="label" for="adUser">账号</label><input class="input" id="adUser" placeholder="请输入账号" autocomplete="username"></div>
+              <div class="field"><label class="label" for="adPass">密码</label><input class="input" id="adPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+              <button type="button" class="btn btn-default btn-primary login-submit" id="adBtn">${icon('shield')}管理员登录</button>
+            `}
+          </div>
           <p class="login-foot">© 2026 温州市人民医院 药学/GCP培训考试系统</p>
         </div>
       </div>`;
 
     root().querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-
-    const finish = (r) => {
-      localStorage.setItem('pharm_token', r.token);
-      ME = r.user;
-      toast(ME.role === 'admin' ? '管理员登录成功' : '登录成功');
-      navigate(ME.role === 'admin' ? '/admin/users' : '/user/videos', true);
-    };
-    const sendCode = async (inputId, btn) => {
-      const phone = (document.getElementById(inputId).value || '').trim();
-      if (!/^1[3-9]\d{9}$/.test(phone)) return toast('请输入正确的手机号码', 'error');
-      btn.disabled = true; btn.textContent = '发送中...';
-      try {
-        const r = await api('POST', '/api/auth/send-code', { phone });
-        toast('验证码已发送（演示环境验证码：' + r.code + '）');
-        btn.textContent = '已发送'; setTimeout(() => { btn.disabled = false; btn.textContent = '获取验证码'; }, 30000);
-      } catch (e) { btn.disabled = false; btn.textContent = '获取验证码'; toast('发送验证码失败: ' + e.message, 'error'); }
-    };
+    ['lgPhone', 'rgPhone'].forEach(id => onlyDigits(id, 11));
+    ['lgCode', 'rgCode'].forEach(id => onlyDigits(id, 6));
 
     if (tab === 'user') {
-      document.getElementById('lgSend').onclick = e => sendCode('lgPhone', e.target);
-      document.getElementById('lgBtn').onclick = async () => {
+      document.getElementById('lgSend').onclick = e => sendCode('lgPhone', e.currentTarget, 'lgHint');
+      bindEnter(['lgPhone', 'lgCode'], 'lgBtn');
+      document.getElementById('lgBtn').onclick = async e => {
+        const btn = e.currentTarget, orig = btn.innerHTML;
         const phone = document.getElementById('lgPhone').value.trim(), code = document.getElementById('lgCode').value.trim();
         if (!phone || !code) return toast('请输入手机号和验证码', 'error');
-        const btn = document.getElementById('lgBtn'); btn.disabled = true; btn.textContent = '登录中...';
+        if (!/^1[3-9]\d{9}$/.test(phone)) return toast('请输入正确的手机号码', 'error');
+        if (!/^\d{6}$/.test(code)) return toast('请输入 6 位数字验证码', 'error');
+        btn.disabled = true; btn.textContent = '登录中...';
         try { finish(await api('POST', '/api/auth/login', { phone, code })); }
-        catch (e) { btn.disabled = false; btn.textContent = '登录'; toast('登录失败: ' + e.message, 'error'); }
+        catch (err) { btn.disabled = false; btn.innerHTML = orig; toast('登录失败: ' + err.message, 'error'); }
       };
+      (prefillPhone ? document.getElementById('lgCode') : document.getElementById('lgPhone')).focus();
     } else if (tab === 'reg') {
-      document.getElementById('rgSend').onclick = e => sendCode('rgPhone', e.target);
-      document.getElementById('rgBtn').onclick = async () => {
+      document.getElementById('rgSend').onclick = e => sendCode('rgPhone', e.currentTarget, 'rgHint');
+      bindEnter(['rgName', 'rgOrg', 'rgPhone', 'rgCode'], 'rgBtn');
+      document.getElementById('rgBtn').onclick = async e => {
+        const btn = e.currentTarget, orig = btn.innerHTML;
         const body = {
           name: document.getElementById('rgName').value.trim(), organization: document.getElementById('rgOrg').value.trim(),
           phone: document.getElementById('rgPhone').value.trim(), profession: document.getElementById('rgProf').value,
           code: document.getElementById('rgCode').value.trim()
         };
         if (!body.name || !body.organization || !body.phone || !body.profession) return toast('请填写所有注册信息', 'error');
-        const btn = document.getElementById('rgBtn'); btn.disabled = true; btn.textContent = '注册中...';
+        if (!/^1[3-9]\d{9}$/.test(body.phone)) return toast('请输入正确的手机号码', 'error');
+        if (!/^\d{6}$/.test(body.code)) return toast('请输入 6 位数字验证码', 'error');
+        btn.disabled = true; btn.textContent = '注册中...';
         try {
           await api('POST', '/api/auth/register', body);
-          toast('注册成功，请登录'); tab = 'user'; render();
-        } catch (e) { btn.disabled = false; btn.textContent = '注册'; toast('注册失败: ' + e.message, 'error'); }
+          toast('注册成功，请登录');
+          prefillPhone = body.phone; tab = 'user'; render();
+        } catch (err) { btn.disabled = false; btn.innerHTML = orig; toast('注册失败: ' + err.message, 'error'); }
       };
+      document.getElementById('rgName').focus();
     } else {
-      document.getElementById('adBtn').onclick = async () => {
+      bindEnter(['adUser', 'adPass'], 'adBtn');
+      document.getElementById('adBtn').onclick = async e => {
+        const btn = e.currentTarget, orig = btn.innerHTML;
         const username = document.getElementById('adUser').value.trim(), password = document.getElementById('adPass').value;
         if (!username || !password) return toast('请输入账号和密码', 'error');
-        const btn = document.getElementById('adBtn'); btn.disabled = true; btn.textContent = '登录中...';
+        btn.disabled = true; btn.textContent = '登录中...';
         try { finish(await api('POST', '/api/auth/admin-login', { username, password })); }
-        catch (e) { btn.disabled = false; btn.textContent = '管理员登录'; toast('登录失败: ' + e.message, 'error'); }
+        catch (err) { btn.disabled = false; btn.innerHTML = orig; toast('登录失败: ' + err.message, 'error'); }
       };
+      document.getElementById('adUser').focus();
     }
   }
   render();
