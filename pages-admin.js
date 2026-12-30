@@ -233,6 +233,8 @@ PAGE_RENDERERS['admin-knowledge'] = async function () {
             <div class="font-semibold" style="font-size:15px">${esc(bank.name)}<span class="count" style="font-size:13px;font-weight:400;color:hsl(var(--muted-foreground));margin-left:8px">共 ${qlist.length} 题</span></div>
             <div class="flex gap-2 flex-wrap">
               <button type="button" class="btn btn-sm btn-primary" data-add-q="${bank.id}">${icon('plus')}新增试题</button>
+              ${b.base_type === 'general' ? `<button type="button" class="btn btn-sm btn-outline" data-import-tpl="${bank.id}">${icon('upload')}导入模板</button>
+              <a class="btn btn-sm btn-outline" href="./templates/question-import-template.docx" download="试题导入模版.docx" title="下载试题导入模版（.docx）">${icon('download')}下载模板</a>` : ''}
               <button type="button" class="btn btn-sm btn-outline" data-clear-bank="${bank.id}" data-bank-name="${esc(bank.name)}">${icon('trash-2')}清空题库</button>
             </div>
           </div>
@@ -402,6 +404,49 @@ PAGE_RENDERERS['admin-knowledge'] = async function () {
       if (!ok) return;
       try { await api('DELETE', '/api/questions/' + b.dataset.delQ); toast('删除成功'); await loadType(curType); }
       catch (e) { toast(e.message, 'error'); }
+    });
+    contentEl().querySelectorAll('[data-import-tpl]').forEach(b => b.onclick = () => {
+      const bankId = b.dataset.importTpl;
+      const bank = banks.find(x => x.id === bankId) || {};
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.docx';
+      inp.onchange = async () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        if (!/\.docx$/i.test(f.name)) return toast('请上传 .docx 格式的试题模板', 'error');
+        if (f.size > 10 * 1024 * 1024) return toast('模板文件不能超过 10MB', 'error');
+        let parsed;
+        try {
+          parsed = await parseQuestionDocx(new Uint8Array(await f.arrayBuffer()));
+        } catch (err) {
+          return toast('模板解析失败：' + err.message, 'error');
+        }
+        if (parsed.errors.length) {
+          const shown = parsed.errors.slice(0, 12);
+          openDialog(`
+            <div class="dialog-header"><h2 class="dialog-title">模板格式有误</h2>
+              <p class="dialog-desc">解析出 ${parsed.items.length} 道有效题，另有 ${parsed.errors.length} 处问题，请按提示修改后重新导入：</p></div>
+            <ul class="err-list">${shown.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+            ${parsed.errors.length > shown.length ? `<p class="small muted" style="margin:0">…… 另有 ${parsed.errors.length - shown.length} 处问题未列出</p>` : ''}
+            <div class="dialog-footer"><button type="button" class="btn btn-default btn-primary" id="tplErrOk">知道了</button></div>`);
+          document.getElementById('tplErrOk').onclick = closeDialog;
+          return;
+        }
+        if (!parsed.items.length) return toast('模板中没有识别到试题，请按模版格式填写', 'error');
+        const st = parsed.stats;
+        const ok = await confirmDialog({
+          title: '确认导入试题',
+          desc: `从「${esc(f.name)}」解析到 <b>${parsed.items.length}</b> 道试题（单选 ${st.single}、多选 ${st.multiple}、判断 ${st.judge}），将导入「${esc(bank.name || '通用试题库')}」。`,
+          confirmText: '确认导入'
+        });
+        if (!ok) return;
+        try {
+          const r = await api('POST', '/api/questions/import', { bank_id: bankId, items: parsed.items });
+          toast('成功导入 ' + r.count + ' 道试题');
+          await loadType(curType);
+        } catch (err) { toast('导入失败：' + err.message, 'error'); }
+      };
+      inp.click();
     });
     contentEl().querySelectorAll('[data-clear-bank]').forEach(b => b.onclick = async () => {
       const bank = banks.find(x => x.id === b.dataset.clearBank);
