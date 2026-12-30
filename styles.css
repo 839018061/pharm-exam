@@ -259,3 +259,6 @@ td.center,th.center{text-align:center}
 .stat-mini span{font-size:12px;color:hsl(var(--muted-foreground))}
 .ans-right{border-left:3px solid hsl(var(--accent));padding-left:10px}
 .ans-wrong{border-left:3px solid hsl(var(--destructive));padding-left:10px}
+
+.err-list{margin:0;padding-left:18px;font-size:13px;line-height:1.9;color:hsl(var(--destructive));max-height:240px;overflow-y:auto}
+.err-list li{margin:0}
